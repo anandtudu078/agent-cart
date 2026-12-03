@@ -24,6 +24,7 @@ Built today:
 | Database | ✅ MongoDB Atlas M0 (prod-ready), local Docker Mongo for dev |
 | Agent service | ✅ Python/LangChain service (`agent-service/`, FastAPI on :8000) — LLM price reasoning when `OPENAI_API_KEY` is set, deterministic fallback otherwise; the Node scan cycle delegates to it and degrades to local jitter when it is down |
 | Commerce | ✅ cart hold/release + PayPal checkout/capture routes (`@paypal/checkout-server-sdk`, sandbox by default) |
+| Orders | ✅ order history & purchase tracking — checked-out cart entries become orders with `orderStatus`, `trackingNumber`, `carrier`, `estimatedDelivery`; list, detail, update, and remove via `/api/orders` |
 | API surface | ✅ watch-item CRUD + history routes |
 | Live prices | ✅ scan cycle fetches the product URL (JSON-LD / price meta) and marks each row `ok · stale · error · simulated` — a failed fetch keeps the last real price instead of inventing one |
 | Price history | ✅ `price_points` collection written once per observed price (90-day TTL) → `GET /api/watch-items/:id/series` feeds the chart |
@@ -43,7 +44,7 @@ Built today:
 ```
 agent-cart/
 ├── frontend/          Next.js 16 (App Router, Tailwind v4, TypeScript)
-│   └── src/app        dashboard: watchlist · history · live activity
+│   └── src/app        dashboard: watchlist · history · orders · live activity
 ├── backend/           Express 5 (TypeScript, ESM, tsx)
 │   ├── src/config     env + Mongoose bootstrap (retry, dev fallback)
 │   ├── src/models     WatchItem · HistoryEntry · ActivityEvent
@@ -145,6 +146,10 @@ returns 401.
 - `POST /api/cart/:id/capture` — capture an approved PayPal order
 - `POST /api/cart/:id/nano-quote` — freeze the XNO amount for a reserved entry: returns `{address, amountXno, amountRaw, rate, totalUsd, expiresAt}`, quoted at the live rate (CoinGecko, 60s cache, `XNO_USD_RATE` fallback) and floored to 8 decimals so the amount displayed is the amount demanded. 501 without `NANO_ADDRESS`, 409 for a non-USD total, 400 when the total floors to zero units
 - `POST /api/cart/:id/nano-verify` — `{blockHash}` → the agent reads the block from `NANO_RPC_URL` and checks subtype `send`, destination = `NANO_ADDRESS`, amount ≥ quote, and cemented. 422 when the block is real but not our payment, 409 when the quote is missing or expired. On success the entry flips to `checked_out` — no keys and no wallet ever touch this app, the buyer signs in their own wallet
+- `GET /api/orders` — the user's past orders (checked-out cart entries), newest first. Each row carries `orderStatus` (`ordered | shipped | delivered | cancelled`), `trackingNumber`, `carrier`, `estimatedDelivery`, and `orderedAt`
+- `GET /api/orders/:id` — a single order's details
+- `PATCH /api/orders/:id` — update an order's `orderStatus`, `trackingNumber`, `carrier`, or `estimatedDelivery`
+- `DELETE /api/orders/:id` — remove an order record
 - `GET /api/history` — recent agent decisions, newest first (`?limit=1..100`, `?kind=buy|alert|scan|info`, `?item=<watchItemId>`)
 - `POST /api/history` — record a decision `{itemTitle, action, detail, kind}`
 
@@ -160,7 +165,7 @@ Agent service (Python, port 8000, no auth — keep it on localhost):
 - **price_points** — one row per observed price (`item`, `price`, `at`, `source live | agent-service | simulated`), auto-expire after 90 days; the chart reads these
 - **history_entries** — decisions the agent made: `buy | alert | scan | info`
 - **activity_events** — raw log lines (`info | ok | warn | buy`), auto-expire after 30 days
-- **cart_entries** — watch items held in the cart (`held | reserved | checked_out`) with the PayPal order id, a `holdReason` on rows the guardrails stopped (cleared on approval) plus the `holdExpiresAt` deadline those rows carry — a TTL index removes a held row after 24h, and both the cart read and the approve route re-check the deadline in case the sweep lags a `capturedAt` once the payment settles (the daily auto-buy cap counts spend at capture time), plus any applied `couponCode` / `couponDiscount`. The Nano settle leg freezes its own quote on the row (`nanoAddress`, `nanoQuotedXno`, `nanoAmountRaw`, `nanoRate`, `nanoQuoteExpiresAt`) and records the confirmed `nanoBlockHash` once the ledger verifies it
+- **cart_entries** — watch items held in the cart (`held | reserved | checked_out`) with the PayPal order id, a `holdReason` on rows the guardrails stopped (cleared on approval) plus the `holdExpiresAt` deadline those rows carry — a TTL index removes a held row after 24h, and both the cart read and the approve route re-check the deadline in case the sweep lags a `capturedAt` once the payment settles (the daily auto-buy cap counts spend at capture time), plus any applied `couponCode` / `couponDiscount`. Checked-out rows become orders carrying `orderStatus` (`ordered | shipped | delivered | cancelled`), `trackingNumber`, `carrier`, `estimatedDelivery`, and `orderedAt`. The Nano settle leg freezes its own quote on the row (`nanoAddress`, `nanoQuotedXno`, `nanoAmountRaw`, `nanoRate`, `nanoQuoteExpiresAt`) and records the confirmed `nanoBlockHash` once the ledger verifies it
 
 ## Security
 

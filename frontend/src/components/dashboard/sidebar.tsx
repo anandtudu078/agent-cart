@@ -8,6 +8,7 @@ import {
   LayoutDashboard,
   Pause,
   Settings,
+  ShoppingCart,
 } from "lucide-react";
 import {
   useWatchItems,
@@ -23,6 +24,7 @@ const NAV = [
   { href: "#watchlist", label: "Watchlist", icon: Eye },
   { href: "#history", label: "History", icon: HistoryIcon },
   { href: "#activity", label: "Agent activity", icon: Activity },
+  { href: "/orders", label: "Orders", icon: ShoppingCart },
   { href: "/settings", label: "Settings", icon: Settings },
 ];
 

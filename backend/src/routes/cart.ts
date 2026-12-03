@@ -413,14 +413,17 @@ cartRouter.post("/cart/:id/capture", async (req, res) => {
 
     entry.status = "checked_out";
     entry.capturedAt = new Date();
+    entry.orderedAt = entry.orderedAt ?? new Date();
+    entry.orderStatus = "ordered";
     await entry.save();
     await HistoryEntry.create({
       item: entry.watchItem,
       itemTitle: entry.itemTitle,
-    action: "Order captured",    detail: `PayPal capture ${response.result.status} — $${entryTotal(entry).toFixed(2)} at ${entry.retailer}${entry.couponCode ? ` with ${entry.couponCode}` : ""}`,
-    kind: "buy",
-    owner: entry.owner,
-  });
+      action: "Order captured",
+      detail: `PayPal capture ${response.result.status} — $${entryTotal(entry).toFixed(2)} at ${entry.retailer}${entry.couponCode ? ` with ${entry.couponCode}` : ""}`,
+      kind: "buy",
+      owner: entry.owner,
+    });
   await log(
     "ok",
     `order captured: ${entry.itemTitle} — $${entryTotal(entry).toFixed(2)} (${response.result.status})`,
@@ -594,6 +597,8 @@ cartRouter.post("/cart/:id/nano-verify", async (req, res) => {
 
   entry.status = "checked_out";
   entry.capturedAt = new Date();
+  entry.orderedAt = entry.orderedAt ?? new Date();
+  entry.orderStatus = "ordered";
   entry.nanoBlockHash = hash;
   await entry.save();
   await HistoryEntry.create({

@@ -14,6 +14,7 @@ import { agentRouter } from "./routes/agent.js";
 import { commandRouter } from "./routes/command.js";
 import { cartRouter } from "./routes/cart.js";
 import { exportRouter } from "./routes/export.js";
+import { ordersRouter } from "./routes/orders.js";
 import { startAgentLoop } from "./agent/cycle.js";
 import { startDigestTimer } from "./agent/digest.js";
 
@@ -56,6 +57,7 @@ app.use("/api", requireAuth, historyRouter);
 app.use("/api", requireAuth, agentRouter);
 app.use("/api", requireAuth, commandRouter);
 app.use("/api", requireAuth, cartRouter);
+app.use("/api", requireAuth, ordersRouter);
 app.use("/api", requireAuth, exportRouter);
 
 // 404 fallback for unknown API routes

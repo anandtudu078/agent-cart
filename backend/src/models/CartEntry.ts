@@ -56,6 +56,18 @@ export const cartEntrySchema = new Schema(
     couponDiscount: { type: Number, default: 0, min: 0 },
     // optional so seeded demo rows stay shared; null = visible to any signed-in user
     owner: { type: Schema.Types.ObjectId, ref: "User", index: true },
+    // order lifecycle for checked-out entries (turns a cart row into an order)
+    orderStatus: {
+      type: String,
+      enum: ["ordered", "shipped", "delivered", "cancelled"],
+      default: "ordered",
+      index: true,
+    },
+    trackingNumber: { type: String, trim: true },
+    carrier: { type: String, trim: true },
+    estimatedDelivery: { type: Date },
+    // when the entry flipped to checked_out (order date); backfilled on read
+    orderedAt: { type: Date },
   },
   {
     timestamps: true,

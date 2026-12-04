@@ -228,51 +228,116 @@ function parseOffers(raw: unknown): { offers?: OfferInput[]; error?: string } {
   return { offers };
 }
 
-/** GET /api/watch-items — full watchlist, newest first. Each item carries its
- * `trend` verdict and `range` (observed low/high) from its own price history. */
-watchItemsRouter.get("/watch-items", async (req, res) => {
-  const items = await WatchItem.find(ownedByUser(req.userId!))
+/**
+ * The user's watchlist with trend + range attached — shared by the plain GET
+ * and the SSE stream so both render identical rows. Read-only: nothing is
+ * persisted here (the stream re-reads on every change).
+ */
+async function loadWatchlist(userId: string) {
+  const items = await WatchItem.find(ownedByUser(userId))
     .sort({ createdAt: -1 })
     .lean();
   const signals = await historyByItem(items.map((item) => item._id));
-
-  // Persist trend and range to the database so future fetches don't recompute
-  const updateOps = items.map((item) => {
+  return items.map((item) => {
     const signal = signals.get(String(item._id));
-    // Always persist trend/range from the computed signal; defaults to insufficient when no history
-    return WatchItem.updateOne(
-      { _id: item._id },
-      {
-        $set: {
-          trend: {
-            verdict: signal?.trend?.verdict ?? "insufficient",
-            changePct: signal?.trend?.changePct ?? 0,
-          },
-          range: {
-            low: signal?.range?.low ?? 0,
-            high: signal?.range?.high ?? 0,
-            points: signal?.range?.points ?? 0,
-            aboveLowPct: signal?.range?.aboveLowPct ?? 0,
-          },
-        },
-      }
-    );
+    return {
+      ...item,
+      // older rows predate offers[]; lean() does not apply schema defaults
+      offers: item.offers ?? [],
+      trend: signal?.trend ?? INSUFFICIENT,
+      range: signal?.range ?? null,
+    };
+  });
+}
+
+/** GET /api/watch-items — full watchlist, newest first. Each item carries its
+ * `trend` verdict and `range` (observed low/high) from its own price history. */
+watchItemsRouter.get("/watch-items", async (req, res) => {
+  const items = await loadWatchlist(req.userId!);
+
+  // Persist trend and range to the database so future reads don't recompute
+  await Promise.all(
+    items.map((item) =>
+      WatchItem.updateOne(
+        { _id: item._id },
+        { $set: { trend: item.trend, range: item.range } },
+      ),
+    ),
+  );
+
+  res.json({ items });
+});
+
+// shortcut: one global cap on open watchlist streams — same guard the
+// activity feed uses so one client can't hold unbounded connections
+const MAX_STREAMS = 100;
+// shortcut: 3s DB poll per stream instead of change streams — works on
+// standalone Mongo too; upgrade when sub-second updates matter
+const STREAM_POLL_MS = 3_000;
+let openStreams = 0;
+
+/** Cheap change token: row count + newest updatedAt for this user. */
+async function watchlistSignature(userId: string): Promise<string> {
+  // aggregation $match bypasses Mongoose casting, so build the ObjectId here
+  const owner = new mongoose.Types.ObjectId(userId);
+  const [row] = await WatchItem.aggregate<{ latest: Date | null; count: number }>([
+    { $match: { $or: [{ owner }, { owner: null }] } },
+    { $group: { _id: null, latest: { $max: "$updatedAt" }, count: { $sum: 1 } } },
+  ]);
+  return `${row?.latest?.getTime() ?? 0}:${row?.count ?? 0}`;
+}
+
+/**
+ * GET /api/watch-items/stream — SSE feed of the user's watchlist. Pushes the
+ * full list whenever any row changes (agent cycle, manual edit, bulk action),
+ * so the dashboard stays current without client-side polling.
+ */
+watchItemsRouter.get("/watch-items/stream", async (req, res) => {
+  if (openStreams >= MAX_STREAMS) {
+    res.status(503).json({ error: "too many open watchlist streams" });
+    return;
+  }
+  openStreams += 1;
+  res.writeHead(200, {
+    "Content-Type": "text/event-stream",
+    "Cache-Control": "no-cache",
+    Connection: "keep-alive",
+    "X-Accel-Buffering": "no",
   });
 
-  // Run updates in parallel (non-blocking, best-effort)
-  await Promise.all(updateOps);
+  const userId = req.userId!;
+  let lastSignature = "";
+  let closed = false;
+  let busy = false;
 
-  res.json({
-    items: items.map((item) => {
-      const signal = signals.get(String(item._id));
-      return {
-        ...item,
-        // older rows predate offers[]; lean() does not apply schema defaults
-        offers: item.offers ?? [],
-        trend: signal?.trend ?? INSUFFICIENT,
-        range: signal?.range ?? null,
-      };
-    }),
+  const sendIfChanged = async () => {
+    if (closed || busy) return;
+    busy = true;
+    try {
+      const signature = await watchlistSignature(userId);
+      if (signature === lastSignature) return;
+      lastSignature = signature;
+      const items = await loadWatchlist(userId);
+      if (!closed) res.write(`data: ${JSON.stringify({ items })}\n\n`);
+    } catch (err) {
+      console.error(
+        "[watchlist] stream poll failed:",
+        err instanceof Error ? err.message : err,
+      );
+    } finally {
+      busy = false;
+    }
+  };
+
+  // push the current list immediately, then follow changes
+  await sendIfChanged();
+  const timer = setInterval(() => void sendIfChanged(), STREAM_POLL_MS);
+  timer.unref();
+
+  req.on("close", () => {
+    closed = true;
+    clearInterval(timer);
+    openStreams -= 1;
   });
 });
 
@@ -517,10 +582,11 @@ watchItemsRouter.patch("/watch-items/bulk", async (req, res) => {
 
   // Find all items, validate ownership
   const objectIds = ids.map((id) => new mongoose.Types.ObjectId(id));
+  // hydrated docs (no .lean()) — the bulk update below calls item.save()
   const items = await WatchItem.find({
     _id: { $in: objectIds },
     owner: req.userId,
-  }).lean();
+  });
 
   // Map by id for quick lookup
   const itemMap = new Map(
@@ -578,11 +644,11 @@ watchItemsRouter.delete("/watch-items/bulk", async (req, res) => {
 
   const objectIds = ids.map((id) => new mongoose.Types.ObjectId(id));
 
-  // Find items owned by user
+  // Find items owned by user (hydrated, so item.deleteOne() works below)
   const items = await WatchItem.find({
     _id: { $in: objectIds },
     owner: req.userId,
-  }).lean();
+  });
 
   const itemMap = new Map(
     items.map((item) => [item._id.toString(), item])

@@ -271,8 +271,8 @@ watchItemsRouter.get("/watch-items", async (req, res) => {
 // shortcut: one global cap on open watchlist streams — same guard the
 // activity feed uses so one client can't hold unbounded connections
 const MAX_STREAMS = 100;
-// shortcut: 3s DB poll per stream instead of change streams — works on
-// standalone Mongo too; upgrade when sub-second updates matter
+// fallback cadence when change streams are unavailable (standalone Mongo);
+// change streams push immediately on Atlas / any replica set
 const STREAM_POLL_MS = 3_000;
 let openStreams = 0;
 
@@ -285,6 +285,39 @@ async function watchlistSignature(userId: string): Promise<string> {
     { $group: { _id: null, latest: { $max: "$updatedAt" }, count: { $sum: 1 } } },
   ]);
   return `${row?.latest?.getTime() ?? 0}:${row?.count ?? 0}`;
+}
+
+/**
+ * Follow this user's rows over a change stream. Returns null when the
+ * deployment has no change streams (standalone Mongo), so the caller polls.
+ * A delete carries no document and any delete may be one of ours, so deletes
+ * always wake the stream — harmless, the list is reloaded anyway.
+ */
+function watchWatchItemChanges(
+  userId: string,
+  onChange: () => void,
+): ReturnType<typeof WatchItem.watch> | null {
+  const owner = new mongoose.Types.ObjectId(userId);
+  try {
+    const stream = WatchItem.watch(
+      [
+        {
+          $match: {
+            $or: [
+              { "fullDocument.owner": owner },
+              { "fullDocument.owner": null },
+              { operationType: "delete" },
+            ],
+          },
+        },
+      ],
+      { fullDocument: "updateLookup" },
+    );
+    stream.on("change", onChange);
+    return stream;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -309,16 +342,26 @@ watchItemsRouter.get("/watch-items/stream", async (req, res) => {
   let lastSignature = "";
   let closed = false;
   let busy = false;
+  // a change that lands while a push is in flight must not be dropped —
+  // re-check once the current push finishes
+  let pending = false;
 
   const sendIfChanged = async () => {
-    if (closed || busy) return;
+    if (closed) return;
+    if (busy) {
+      pending = true;
+      return;
+    }
     busy = true;
     try {
-      const signature = await watchlistSignature(userId);
-      if (signature === lastSignature) return;
-      lastSignature = signature;
-      const items = await loadWatchlist(userId);
-      if (!closed) res.write(`data: ${JSON.stringify({ items })}\n\n`);
+      do {
+        pending = false;
+        const signature = await watchlistSignature(userId);
+        if (signature === lastSignature) continue;
+        lastSignature = signature;
+        const items = await loadWatchlist(userId);
+        if (!closed) res.write(`data: ${JSON.stringify({ items })}\n\n`);
+      } while (pending && !closed);
     } catch (err) {
       console.error(
         "[watchlist] stream poll failed:",
@@ -329,14 +372,40 @@ watchItemsRouter.get("/watch-items/stream", async (req, res) => {
     }
   };
 
-  // push the current list immediately, then follow changes
+  let changes: ReturnType<typeof WatchItem.watch> | null = null;
+  let pollTimer: ReturnType<typeof setInterval> | null = null;
+
+  const startPolling = () => {
+    if (pollTimer) return;
+    pollTimer = setInterval(() => void sendIfChanged(), STREAM_POLL_MS);
+    pollTimer.unref();
+  };
+
+  // subscribe before the first read so a change in between is not missed
+  changes = watchWatchItemChanges(userId, () => void sendIfChanged());
+  if (changes) {
+    // standalone Mongo rejects change streams asynchronously — fall back to
+    // polling instead of leaving the stream silent
+    changes.on("error", (err) => {
+      console.error(
+        "[watchlist] change stream unavailable, polling instead:",
+        err instanceof Error ? err.message : err,
+      );
+      void changes?.close().catch(() => {});
+      changes = null;
+      startPolling();
+    });
+  } else {
+    startPolling();
+  }
+
+  // then push the current list immediately
   await sendIfChanged();
-  const timer = setInterval(() => void sendIfChanged(), STREAM_POLL_MS);
-  timer.unref();
 
   req.on("close", () => {
     closed = true;
-    clearInterval(timer);
+    if (pollTimer) clearInterval(pollTimer);
+    if (changes) void changes.close().catch(() => {});
     openStreams -= 1;
   });
 });

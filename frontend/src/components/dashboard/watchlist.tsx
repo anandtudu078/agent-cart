@@ -125,9 +125,35 @@ function RangeChip({ range }: { range: PriceRange | null }) {
   );
 }
 
+/** Whether the live watchlist stream is connected. */
+function LiveChip({ connected }: { connected: boolean }) {
+  return (
+    <span
+      title={
+        connected
+          ? "Live updates — the agent pushes changes as they happen"
+          : "Reconnecting to the live update stream…"
+      }
+      className={`flex items-center gap-1.5 rounded-md border px-2 py-2 text-xs ${
+        connected
+          ? "border-emerald-500/40 text-emerald-400"
+          : "border-amber-500/40 text-amber-400"
+      }`}
+    >
+      <span
+        className={`h-1.5 w-1.5 rounded-full ${
+          connected ? "animate-pulse bg-emerald-400" : "bg-amber-400"
+        }`}
+        aria-hidden
+      />
+      {connected ? "live" : "reconnecting…"}
+    </span>
+  );
+}
+
 /** Watchlist table backed by GET /api/watch-items (replaces mock data). */
 export function Watchlist() {
-  const { items, loading, add, remove, setItem, setMany, removeMany, refresh } =
+  const { items, loading, connected, add, remove, setItem, setMany, removeMany, refresh } =
     useWatchItems();
   const cart = useCart();
   const [cartNotice, setCartNotice] = useState<string | null>(null);
@@ -154,6 +180,7 @@ export function Watchlist() {
   if (items.length === 0) {
     return (
       <div className="flex flex-col items-start gap-3">
+        <LiveChip connected={connected} />
         <div className="w-full rounded-xl border border-panel-border bg-panel/60 p-8 text-center font-mono text-sm text-muted">
           no watch items yet — add your first one
         </div>
@@ -295,6 +322,7 @@ export function Watchlist() {
         >
           export prices
         </a>
+        <LiveChip connected={connected} />
         {(query !== "" || statusFilter !== "all" || sortBy !== "recent") && (
           <button
             type="button"

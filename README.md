@@ -127,7 +127,7 @@ returns 401.
 - `POST /api/activity` — append a log line `{level: info|ok|warn|buy, message, source?}`
 - `GET /api/watch-items` — full watchlist, newest first; each row carries a `trend` verdict (`rising | falling | flat | insufficient`) and a `range` (`{low, high, points, aboveLowPct}`, null under 4 observed points) computed from its own price history — the trend from the newest 60 points, the range from every retained point — the buy-now-or-wait and price-floor signals behind the Status-column badges
 - `POST /api/watch-items` — start watching `{title, retailer, price, targetPrice, emoji?, url?, pollIntervalSec?, offers?}` — with a `url`, the agent fetches that page for the live price; without one it simulates. Each item is only re-checked when its own `pollIntervalSec` interval elapses (default 30s, min 5s); items not yet due are skipped for the cycle. `offers` is an optional array of `{retailer, price, url?}` (max 5) for the same product: the agent polls every offer and the headline `retailer`/`price`/`url` always mirror the cheapest one, so the chart, cart and webhook need no extra input
-- `GET /api/watch-items/stream` — SSE feed of the user's watchlist: pushes the full list (same shape as `GET /api/watch-items`) whenever any row changes — agent cycle, manual edit, or bulk action — so the dashboard updates live without polling. Capped at 100 concurrent streams like the activity tail
+- `GET /api/watch-items/stream` — SSE feed of the user's watchlist: pushes the full list (same shape as `GET /api/watch-items`) whenever any row changes — agent cycle, manual edit, or bulk action — so the dashboard updates live without polling. Follows the `watch_items` collection with Mongo change streams (Atlas / replica set), falling back to a 3s poll on standalone Mongo. Capped at 100 concurrent streams like the activity tail
 - `GET /api/watch-items/:id/series` — price points for the chart, oldest first (`?limit=1..500`)
 - `PATCH /api/watch-items/:id` — update `price`, `targetPrice`, `deltaPct`, `status`, `autoBuy`, `pollIntervalSec`, or replace `offers` (which re-picks the cheapest headline)
 - `DELETE /api/watch-items/:id` — stop watching
@@ -192,7 +192,8 @@ Agent service (Python, port 8000, no auth — keep it on localhost):
   so a product title or URL cannot execute when the file is opened.
 - Dependency audit: `npm audit` reports **0 vulnerabilities** in both the
   backend and frontend. The backend now runs `body-parser` 2.4.0 and
-  `mongoose` 9.12.1 for the recent DoS / filter / prototype advisories; the
+  `mongoose` 9.13.2 for the recent DoS / filter / prototype / sanitizeProjection
+  advisories, and Next.js is on 16.5.0 for its cache-disclosure fixes; the
   dev-only ESLint toolchain is pinned to the patched `minimatch` 11.x line via
   a scoped npm override (lint and build both verified).
 - **Residual risk:** `agent-service` dependencies are unpinned (`>=`) and are

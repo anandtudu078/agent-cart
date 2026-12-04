@@ -141,6 +141,8 @@ function mapItems(raw?: RawItem[]): WatchedItem[] {
 export function useWatchItems() {
   const [items, setItems] = useState<WatchedItem[]>([]);
   const [loading, setLoading] = useState(true);
+  // true while the SSE watchlist stream is open
+  const [connected, setConnected] = useState(false);
 
   const refresh = useCallback(() => {
     fetch(`${API_BASE}/api/watch-items`, { credentials: "include" })
@@ -162,6 +164,8 @@ export function useWatchItems() {
     const source = new EventSource(`${API_BASE}/api/watch-items/stream`, {
       withCredentials: true,
     });
+    source.onopen = () => setConnected(true);
+    source.onerror = () => setConnected(false);
     source.onmessage = (msg) => {
       try {
         const data = JSON.parse(msg.data) as { items?: RawItem[] };
@@ -254,7 +258,7 @@ export function useWatchItems() {
         return failed
           ? `${failed} item${failed === 1 ? "" : "s"} could not be updated`
           : null;
-      } catch (err) {
+      } catch {
         refresh();
         return "Could not reach the API (http://localhost:4000)";
       }
@@ -284,7 +288,7 @@ export function useWatchItems() {
         return failed
           ? `${failed} item${failed === 1 ? "" : "s"} could not be removed`
           : null;
-      } catch (err) {
+      } catch {
         refresh();
         return "Could not reach the API (http://localhost:4000)";
       }
@@ -344,6 +348,7 @@ export function useWatchItems() {
   return {
     items,
     loading,
+    connected,
     refresh,
     add,
     remove,

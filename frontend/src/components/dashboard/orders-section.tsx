@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { Clock, Copy, MapPin, Package, ShoppingCart } from "lucide-react";
+import { Clock, Copy, Mail, MapPin, Package, ShoppingCart } from "lucide-react";
 import { useOrders, type Order } from "@/lib/use-orders";
 
 const ORDER_STATUS_DOT: Record<Order["orderStatus"], string> = {
@@ -141,9 +141,9 @@ export function OrdersSection() {
                 <span className="font-semibold text-zinc-100">
                   ${order.price.toFixed(2)}
                 </span>
-                {order.couponDiscount > 0 && (
+                {(order.couponDiscount ?? 0) > 0 && (
                   <span className="text-xs text-emerald-400">
-                    −${order.couponDiscount.toFixed(2)}
+                    −${(order.couponDiscount ?? 0).toFixed(2)}
                   </span>
                 )}
               </div>

@@ -106,6 +106,37 @@ export interface NewWatchItem {
   offers?: { retailer: string; price: number; url?: string }[];
 }
 
+/** Map one API row to the shape the UI renders. */
+function toWatchedItem(item: RawItem): WatchedItem {
+  return {
+    id: item._id,
+    title: item.title,
+    retailer: item.retailer,
+    offers: (item.offers ?? []).map((offer) => ({
+      retailer: offer.retailer,
+      price: offer.price,
+      url: offer.url,
+      fetchStatus: offer.fetchStatus ?? "simulated",
+    })),
+    emoji: item.emoji ?? "🛍️",
+    price: item.price,
+    target: item.targetPrice,
+    deltaPct: item.deltaPct ?? 0,
+    status: item.status,
+    autoBuy: item.autoBuy ?? false,
+    fetchStatus: item.fetchStatus ?? "simulated",
+    lastFetchError: item.lastFetchError,
+    inStock: item.inStock ?? true,
+    trend: item.trend ?? { verdict: "insufficient", changePct: 0 },
+    range: item.range ?? null,
+    updated: timeAgo(item.lastCheckedAt ?? item.createdAt),
+  };
+}
+
+function mapItems(raw?: RawItem[]): WatchedItem[] {
+  return (raw ?? []).map(toWatchedItem);
+}
+
 /** Live watchlist from GET /api/watch-items, with add/remove mutations. */
 export function useWatchItems() {
   const [items, setItems] = useState<WatchedItem[]>([]);
@@ -115,31 +146,7 @@ export function useWatchItems() {
     fetch(`${API_BASE}/api/watch-items`, { credentials: "include" })
       .then((res) => (res.ok ? res.json() : { items: [] }))
       .then((data: { items?: RawItem[] }) => {
-        setItems(
-          (data.items ?? []).map((item) => ({
-            id: item._id,
-            title: item.title,
-            retailer: item.retailer,
-            offers: (item.offers ?? []).map((offer) => ({
-              retailer: offer.retailer,
-              price: offer.price,
-              url: offer.url,
-              fetchStatus: offer.fetchStatus ?? "simulated",
-            })),
-            emoji: item.emoji ?? "🛍️",
-            price: item.price,
-            target: item.targetPrice,
-            deltaPct: item.deltaPct ?? 0,
-            status: item.status,
-            autoBuy: item.autoBuy ?? false,
-            fetchStatus: item.fetchStatus ?? "simulated",
-            lastFetchError: item.lastFetchError,
-            inStock: item.inStock ?? true,
-            trend: item.trend ?? { verdict: "insufficient", changePct: 0 },
-            range: item.range ?? null,
-            updated: timeAgo(item.lastCheckedAt ?? item.createdAt),
-          })),
-        );
+        setItems(mapItems(data.items));
       })
       .catch(() => setItems([]))
       .finally(() => setLoading(false));
@@ -147,12 +154,25 @@ export function useWatchItems() {
 
   useEffect(refresh, [refresh]);
 
-  // shortcut: 15s polling to pick up agent-cycle updates — switch to SSE or
-  // websockets when stale-for-15s stops being acceptable
+  // live watchlist: the server pushes the full list whenever a row changes
+  // (agent cycle, edit, bulk action), so no client-side polling is needed.
+  // EventSource reconnects on its own when the connection drops.
   useEffect(() => {
-    const timer = window.setInterval(refresh, 15_000);
-    return () => window.clearInterval(timer);
-  }, [refresh]);
+    if (typeof window === "undefined" || !("EventSource" in window)) return;
+    const source = new EventSource(`${API_BASE}/api/watch-items/stream`, {
+      withCredentials: true,
+    });
+    source.onmessage = (msg) => {
+      try {
+        const data = JSON.parse(msg.data) as { items?: RawItem[] };
+        setItems(mapItems(data.items));
+        setLoading(false);
+      } catch {
+        // ignore a malformed frame — the next change re-syncs the list
+      }
+    };
+    return () => source.close();
+  }, []);
 
   /** POST a new watch item; returns an error message or null on success. */
   const add = useCallback(
@@ -333,5 +353,4 @@ export function useWatchItems() {
     openPriceHistory,
     getPriceHistory,
   };
-};
 }

@@ -118,6 +118,7 @@ cartRouter.post("/cart/:id/approve", async (req, res) => {
   const reserved = await CartEntry.findOne({
     watchItem: entry.watchItem,
     status: "reserved",
+    owner: req.userId,
     _id: { $ne: entry._id },
   });
   if (reserved) {
@@ -247,6 +248,9 @@ cartRouter.post("/cart", async (req, res) => {
   const existing = await CartEntry.findOne({
     watchItem: item._id,
     status: "reserved",
+    // ownerless demo items are shared — one user's reservation must not
+    // block another user from reserving the same shared row
+    owner: req.userId,
   });
   if (existing) {
     res.status(409).json({ error: "item is already in the cart" });

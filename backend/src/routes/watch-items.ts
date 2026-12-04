@@ -253,19 +253,11 @@ async function loadWatchlist(userId: string) {
 /** GET /api/watch-items — full watchlist, newest first. Each item carries its
  * `trend` verdict and `range` (observed low/high) from its own price history. */
 watchItemsRouter.get("/watch-items", async (req, res) => {
-  const items = await loadWatchlist(req.userId!);
-
-  // Persist trend and range to the database so future reads don't recompute
-  await Promise.all(
-    items.map((item) =>
-      WatchItem.updateOne(
-        { _id: item._id },
-        { $set: { trend: item.trend, range: item.range } },
-      ),
-    ),
-  );
-
-  res.json({ items });
+  // read-only on purpose: trend/range are derived from price_points on every
+  // request (see README's data model). Writing them back here used to bump
+  // every row's updatedAt — including shared demo rows — which churned the DB
+  // and, once the SSE stream watched updatedAt, fired spurious pushes.
+  res.json({ items: await loadWatchlist(req.userId!) });
 });
 
 // shortcut: one global cap on open watchlist streams — same guard the
@@ -521,6 +513,136 @@ watchItemsRouter.post("/watch-items", async (req, res) => {
   res.status(201).json({ item });
 });
 
+/** PATCH /api/watch-items/bulk — update multiple watch items at once.
+ * Body: { ids: string[], patch: { status?: WatchStatus } }
+ * Returns array of ok booleans in the same order as ids.
+ *
+ * Registered before PATCH /watch-items/:id on purpose: Express matches in
+ * order, so otherwise "bulk" would be read as an :id and fail as an invalid
+ * ObjectId.
+ */
+watchItemsRouter.patch("/watch-items/bulk", async (req, res) => {
+  const { ids, patch } = req.body as {
+    ids: string[];
+    patch: {
+      status?: (typeof STATUSES)[number];
+      targetPrice?: number;
+      autoBuy?: boolean;
+      pollIntervalSec?: number;
+    };
+  };
+
+  if (!Array.isArray(ids) || ids.length === 0) {
+    res.status(400).json({ error: "ids array is required" });
+    return;
+  }
+  if (!patch) {
+    res.status(400).json({ error: "patch object is required" });
+    return;
+  }
+
+  // Validate status if provided
+  if (patch.status && !STATUSES.includes(patch.status as (typeof STATUSES)[number])) {
+    res.status(400).json({ error: `status must be one of ${STATUSES.join(", ")}` });
+    return;
+  }
+
+  // Find all items, validate ownership
+  const objectIds = ids.map((id) => new mongoose.Types.ObjectId(id));
+  // hydrated docs (no .lean()) — the bulk update below calls item.save()
+  const items = await WatchItem.find({
+    _id: { $in: objectIds },
+    owner: req.userId,
+  });
+
+  // Map by id for quick lookup
+  const itemMap = new Map(
+    items.map((item) => [item._id.toString(), item])
+  );
+
+  // Process each id, mark missing/unauthorized as failed
+  const results = await Promise.all(
+    ids.map(async (id) => {
+      const item = itemMap.get(id);
+
+      if (!item) {
+        // Item not found or not owned - return false
+        return false;
+      }
+
+      // Apply patches
+      if (patch.status !== undefined) item.status = patch.status;
+      if (patch.targetPrice !== undefined) item.targetPrice = patch.targetPrice;
+      if (patch.autoBuy !== undefined) item.autoBuy = patch.autoBuy;
+      if (patch.pollIntervalSec !== undefined) {
+        if (
+          typeof patch.pollIntervalSec === "number" &&
+          Number.isFinite(patch.pollIntervalSec)
+        ) {
+          item.pollIntervalSec = Math.min(
+            86_400,
+            Math.max(5, Math.trunc(patch.pollIntervalSec)),
+          );
+        }
+      }
+
+      item.lastCheckedAt = new Date();
+      await item.save();
+
+      return true;
+    }),
+  );
+
+  res.json({ results });
+});
+
+/** DELETE /api/watch-items/bulk — stop watching multiple items at once.
+ * Body: { ids: string[] }
+ * Returns array of ok booleans in the same order as ids.
+ *
+ * Registered before DELETE /watch-items/:id for the same reason as above.
+ */
+watchItemsRouter.delete("/watch-items/bulk", async (req, res) => {
+  const { ids } = req.body as { ids: string[] };
+
+  if (!Array.isArray(ids) || ids.length === 0) {
+    res.status(400).json({ error: "ids array is required" });
+    return;
+  }
+
+  const objectIds = ids.map((id) => new mongoose.Types.ObjectId(id));
+
+  // Find items owned by user (hydrated, so item.deleteOne() works below)
+  const items = await WatchItem.find({
+    _id: { $in: objectIds },
+    owner: req.userId,
+  });
+
+  const itemMap = new Map(
+    items.map((item) => [item._id.toString(), item])
+  );
+
+  // Delete items that belong to user, track which ids were found
+  const results = await Promise.all(
+    ids.map(async (id) => {
+      const item = itemMap.get(id);
+
+      if (!item) {
+        // Item not found or not owned
+        return false;
+      }
+
+      await item.deleteOne();
+      // drop the chart data with it — otherwise points linger until the TTL
+      await PricePoint.deleteMany({ item: item._id });
+
+      return true;
+    }),
+  );
+
+  res.json({ results });
+});
+
 /** PATCH /api/watch-items/:id — update price, target, status, or autoBuy. */
 watchItemsRouter.patch("/watch-items/:id", async (req, res) => {
   const body = (req.body ?? {}) as {
@@ -619,128 +741,3 @@ watchItemsRouter.delete("/watch-items/:id", async (req, res) => {
   res.json({ ok: true });
 });
 
-/** PATCH /api/watch-items/bulk — update multiple watch items at once.
- * Body: { ids: string[], patch: { status?: WatchStatus } }
- * Returns array of ok booleans in the same order as ids.
- */
-watchItemsRouter.patch("/watch-items/bulk", async (req, res) => {
-  const { ids, patch } = req.body as {
-    ids: string[];
-    patch: {
-      status?: (typeof STATUSES)[number];
-      targetPrice?: number;
-      autoBuy?: boolean;
-      pollIntervalSec?: number;
-    };
-  };
-
-  if (!Array.isArray(ids) || ids.length === 0) {
-    res.status(400).json({ error: "ids array is required" });
-    return;
-  }
-  if (!patch) {
-    res.status(400).json({ error: "patch object is required" });
-    return;
-  }
-
-  // Validate status if provided
-  if (patch.status && !STATUSES.includes(patch.status as (typeof STATUSES)[number])) {
-    res.status(400).json({ error: `status must be one of ${STATUSES.join(", ")}` });
-    return;
-  }
-
-  // Find all items, validate ownership
-  const objectIds = ids.map((id) => new mongoose.Types.ObjectId(id));
-  // hydrated docs (no .lean()) — the bulk update below calls item.save()
-  const items = await WatchItem.find({
-    _id: { $in: objectIds },
-    owner: req.userId,
-  });
-
-  // Map by id for quick lookup
-  const itemMap = new Map(
-    items.map((item) => [item._id.toString(), item])
-  );
-
-  // Process each id, mark missing/unauthorized as failed
-  const results = await Promise.all(
-    ids.map(async (id, i) => {
-      const objectId = objectIds[i];
-      const item = itemMap.get(id);
-
-      if (!item) {
-        // Item not found or not owned - return false
-        return false;
-      }
-
-      // Apply patches
-      if (patch.status !== undefined) item.status = patch.status;
-      if (patch.targetPrice !== undefined) item.targetPrice = patch.targetPrice;
-      if (patch.autoBuy !== undefined) item.autoBuy = patch.autoBuy;
-      if (patch.pollIntervalSec !== undefined) {
-        if (
-          typeof patch.pollIntervalSec === "number" &&
-          Number.isFinite(patch.pollIntervalSec)
-        ) {
-          item.pollIntervalSec = Math.min(
-            86_400,
-            Math.max(5, Math.trunc(patch.pollIntervalSec)),
-          );
-        }
-      }
-
-      item.lastCheckedAt = new Date();
-      await item.save();
-
-      return true;
-    }),
-  );
-
-  res.json({ results });
-});
-
-/** DELETE /api/watch-items/bulk — stop watching multiple items at once.
- * Body: { ids: string[] }
- * Returns array of ok booleans in the same order as ids.
- */
-watchItemsRouter.delete("/watch-items/bulk", async (req, res) => {
-  const { ids } = req.body as { ids: string[] };
-
-  if (!Array.isArray(ids) || ids.length === 0) {
-    res.status(400).json({ error: "ids array is required" });
-    return;
-  }
-
-  const objectIds = ids.map((id) => new mongoose.Types.ObjectId(id));
-
-  // Find items owned by user (hydrated, so item.deleteOne() works below)
-  const items = await WatchItem.find({
-    _id: { $in: objectIds },
-    owner: req.userId,
-  });
-
-  const itemMap = new Map(
-    items.map((item) => [item._id.toString(), item])
-  );
-
-  // Delete items that belong to user, track which ids were found
-  const results = await Promise.all(
-    ids.map(async (id) => {
-      const objectId = objectIds.find((oid) => oid.toString() === id);
-      const item = itemMap.get(id);
-
-      if (!item) {
-        // Item not found or not owned
-        return false;
-      }
-
-      await item.deleteOne();
-      // drop the chart data with it — otherwise points linger until the TTL
-      await PricePoint.deleteMany({ item: item._id });
-
-      return true;
-    }),
-  );
-
-  res.json({ results });
-});

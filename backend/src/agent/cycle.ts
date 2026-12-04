@@ -144,6 +144,9 @@ async function reserveIntoCart(
   // second copy of the same item on every restock cycle
   const existing = await CartEntry.findOne({
     watchItem: item._id,
+    // scope to the item's owner: demo items are shared, so another user's
+    // reservation must not make the agent skip this owner's auto-buy
+    owner: item.owner ?? null,
     $or: [
       { status: "reserved" },
       // an expired hold no longer blocks a fresh one (the TTL sweep may lag)

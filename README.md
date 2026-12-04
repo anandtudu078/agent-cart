@@ -192,7 +192,8 @@ Agent service (Python, port 8000, no auth — keep it on localhost):
   so a product title or URL cannot execute when the file is opened.
 - Dependency audit: `npm audit` reports **0 vulnerabilities** in both the
   backend and frontend. The backend now runs `body-parser` 2.4.0 and
-  `mongoose` 9.12.1 for the recent DoS / filter / prototype advisories; the
+  `mongoose` 9.13.2 for the recent DoS / filter / prototype / sanitizeProjection
+  advisories, and Next.js is on 16.5.0 for its cache-disclosure fixes; the
   dev-only ESLint toolchain is pinned to the patched `minimatch` 11.x line via
   a scoped npm override (lint and build both verified).
 - **Residual risk:** `agent-service` dependencies are unpinned (`>=`) and are

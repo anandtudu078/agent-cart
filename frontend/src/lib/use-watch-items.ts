@@ -258,7 +258,7 @@ export function useWatchItems() {
         return failed
           ? `${failed} item${failed === 1 ? "" : "s"} could not be updated`
           : null;
-      } catch (err) {
+      } catch {
         refresh();
         return "Could not reach the API (http://localhost:4000)";
       }
@@ -288,7 +288,7 @@ export function useWatchItems() {
         return failed
           ? `${failed} item${failed === 1 ? "" : "s"} could not be removed`
           : null;
-      } catch (err) {
+      } catch {
         refresh();
         return "Could not reach the API (http://localhost:4000)";
       }

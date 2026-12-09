@@ -46,6 +46,7 @@ export interface CleanIntent {
   price: number | null;
   targetPrice: number | null;
   url: string | null;
+  image: string | null;
   autoBuy: boolean | null;
   pollIntervalSec: number | null;
 }
@@ -88,6 +89,8 @@ export function validateIntent(
     price: num(body.price),
     targetPrice: num(body.targetPrice),
     url,
+    // the agent service never sets this; the resolve step fills it below
+    image: null,
     autoBuy: typeof body.autoBuy === "boolean" ? body.autoBuy : null,
     pollIntervalSec:
       rawPoll === null ? null : Math.min(86_400, Math.max(5, Math.trunc(rawPoll))),
@@ -188,6 +191,7 @@ commandRouter.post("/agent/command", async (req, res) => {
     let title = intent.title;
     let retailer = intent.retailer;
     let price = intent.price;
+    let image = intent.image;
     // a pasted product page fills whatever the sentence left out
     if (intent.url && (!title || price === null)) {
       const resolved = await resolveProduct(intent.url);
@@ -195,6 +199,7 @@ commandRouter.post("/agent/command", async (req, res) => {
         title = title ?? resolved.meta.title;
         price = price ?? resolved.meta.price;
         retailer = retailer ?? (resolved.meta.retailer || null);
+        image = image ?? resolved.meta.image;
       }
     }
     if (!title) {
@@ -226,6 +231,7 @@ commandRouter.post("/agent/command", async (req, res) => {
       price,
       targetPrice: intent.targetPrice,
       url: intent.url ?? undefined,
+      image: image ?? undefined,
       pollIntervalSec: intent.pollIntervalSec ?? undefined,
     });
     if (!parsedInput.ok) {

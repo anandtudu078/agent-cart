@@ -25,6 +25,7 @@ export interface WatchInput {
   targetPrice: number;
   emoji?: string;
   url?: string;
+  image?: string;
   pollIntervalSec?: number;
 }
 
@@ -102,6 +103,17 @@ export function parseWatchInput(
     url = trimmed || undefined;
   }
 
+  let image: string | undefined;
+  if (raw.image !== undefined && raw.image !== null) {
+    if (typeof raw.image !== "string") {
+      return { ok: false, error: "image must be a string" };
+    }
+    // optional metadata: a non-public or relative image is dropped rather
+    // than failing the whole watch because a page's og:image was odd
+    const trimmedImage = raw.image.trim();
+    image = trimmedImage && isPublicHttpUrl(trimmedImage) ? trimmedImage : undefined;
+  }
+
   let pollIntervalSec: number | undefined;
   if (raw.pollIntervalSec !== undefined && raw.pollIntervalSec !== null) {
     if (
@@ -123,6 +135,7 @@ export function parseWatchInput(
       targetPrice: raw.targetPrice,
       emoji,
       url,
+      image,
       pollIntervalSec,
     },
   };
@@ -506,6 +519,7 @@ watchItemsRouter.post("/watch-items", async (req, res) => {
     targetPrice: value.targetPrice,
     emoji: value.emoji,
     url: winner?.url ?? value.url,
+    image: value.image,
     pollIntervalSec: value.pollIntervalSec,
     offers,
     owner: req.userId,

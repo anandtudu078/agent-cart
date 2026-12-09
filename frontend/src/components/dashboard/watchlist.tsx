@@ -20,6 +20,7 @@ import {
 } from "@/lib/use-watch-items";
 import { AddWatchItemForm } from "./add-watch-item-form";
 import { CommandBar } from "./command-bar";
+import { ItemThumb } from "./item-thumb";
 import { PriceChart } from "./price-chart";
 import { formatPrice } from "@/lib/use-settings";
 
@@ -423,7 +424,7 @@ export function Watchlist() {
               </td>
               <td className="px-4 py-3">
                 <span className="flex items-center gap-2.5">
-                  <span aria-hidden>{item.emoji}</span>
+                  <ItemThumb image={item.image} emoji={item.emoji} />
                   <span className="text-zinc-200">{item.title}</span>
                 </span>
               </td>

@@ -41,6 +41,8 @@ export interface WatchedItem {
   /** Other retailers for the same product; empty = single-retailer row. */
   offers: OfferInfo[];
   emoji: string;
+  /** Product thumbnail scraped from the page; absent on manual rows. */
+  image?: string;
   price: number;
   target: number;
   deltaPct: number;
@@ -66,6 +68,7 @@ interface RawItem {
     fetchStatus?: FetchStatus;
   }[];
   emoji?: string;
+  image?: string;
   price: number;
   targetPrice: number;
   deltaPct?: number;
@@ -99,6 +102,8 @@ export interface NewWatchItem {
   targetPrice: number;
   /** Product page — when set, the agent fetches the live price from it. */
   url?: string;
+  /** Product thumbnail read off that page by the resolve step. */
+  image?: string;
   /**
    * Every retailer selling this product, primary first. When set the row is
    * priced by comparison — the cheapest offer becomes the headline.
@@ -119,6 +124,7 @@ function toWatchedItem(item: RawItem): WatchedItem {
       fetchStatus: offer.fetchStatus ?? "simulated",
     })),
     emoji: item.emoji ?? "🛍️",
+    image: item.image,
     price: item.price,
     target: item.targetPrice,
     deltaPct: item.deltaPct ?? 0,

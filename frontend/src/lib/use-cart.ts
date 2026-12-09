@@ -9,6 +9,8 @@ export interface CartEntry {
   itemTitle: string;
   retailer: string;
   emoji: string;
+  /** Product thumbnail denormalized from the watch item. */
+  image?: string;
   price: number;
   couponCode?: string | null;
   couponDiscount?: number;
@@ -30,6 +32,7 @@ interface RawEntry {
   itemTitle: string;
   retailer: string;
   emoji?: string;
+  image?: string;
   price: number;
   couponCode?: string;
   couponDiscount?: number;
@@ -51,6 +54,7 @@ function mapEntry(raw: RawEntry): CartEntry {
     itemTitle: raw.itemTitle,
     retailer: raw.retailer,
     emoji: raw.emoji ?? "🛍️",
+    image: raw.image,
     price: raw.price,
     couponCode: raw.couponCode,
     couponDiscount: raw.couponDiscount ?? 0,

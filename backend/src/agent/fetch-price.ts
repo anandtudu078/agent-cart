@@ -265,11 +265,73 @@ export async function fetchLivePrice(
   return { ok: true, price, inStock };
 }
 
+/** First absolute http(s) image URL from a JSON-LD `image` value. */
+function asImageUrl(raw: unknown): string | null {
+  if (typeof raw === "string") {
+    const value = raw.trim();
+    if (!value) return null;
+    try {
+      const parsed = new URL(value);
+      return parsed.protocol === "http:" || parsed.protocol === "https:"
+        ? value
+        : null;
+    } catch {
+      return null;
+    }
+  }
+  if (Array.isArray(raw)) {
+    for (const entry of raw) {
+      const found = asImageUrl(entry);
+      if (found) return found;
+    }
+    return null;
+  }
+  if (raw && typeof raw === "object") {
+    const obj = raw as Record<string, unknown>;
+    return asImageUrl(obj.url) ?? asImageUrl(obj.contentUrl);
+  }
+  return null;
+}
+
+/** Product image from a JSON-LD tree (Product.image). */
+export function imageFromJsonLd(parsed: unknown): string | null {
+  for (const node of walk(parsed)) {
+    if (!isProductLike(node)) continue;
+    const image = asImageUrl(node.image);
+    if (image) return image;
+  }
+  return null;
+}
+
+/** Product image from og:image / twitter:image meta tags. */
+export function imageFromMeta(html: string): string | null {
+  const wanted = new Set([
+    "og:image",
+    "og:image:url",
+    "og:image:secure_url",
+    "twitter:image",
+  ]);
+  for (const match of html.match(/<meta\b[^>]*>/gi) ?? []) {
+    const attrs = new Map<string, string>();
+    ATTR.lastIndex = 0;
+    for (const attr of match.matchAll(ATTR)) {
+      attrs.set((attr[1] ?? "").toLowerCase(), attr[2] ?? "");
+    }
+    const key = (attrs.get("property") ?? attrs.get("name") ?? "").toLowerCase();
+    if (!wanted.has(key)) continue;
+    const image = asImageUrl(attrs.get("content"));
+    if (image) return image;
+  }
+  return null;
+}
+
 /** What we could read off a product page, for the add-by-URL form. */
 export interface ProductMeta {
   title: string | null;
   price: number | null;
   retailer: string;
+  /** Absolute http(s) product image, when the page declared one. */
+  image: string | null;
 }
 
 /** Product name from a JSON-LD tree (Product.name), else null. */
@@ -349,6 +411,7 @@ export async function resolveProduct(
 
   let title: string | null = null;
   let price: number | null = null;
+  let image: string | null = null;
   LD_JSON.lastIndex = 0;
   for (const block of html.matchAll(LD_JSON)) {
     let parsed: unknown;
@@ -359,11 +422,16 @@ export async function resolveProduct(
     }
     title ??= titleFromJsonLd(parsed);
     price ??= priceFromJsonLd(parsed);
-    if (title !== null && price !== null) break;
+    image ??= imageFromJsonLd(parsed);
+    if (title !== null && price !== null && image !== null) break;
   }
   title ??= titleFromMeta(html);
   price ??= priceFromMeta(html);
+  image ??= imageFromMeta(html);
 
   if (price !== null && (price < 0.01 || price > 1_000_000)) price = null;
-  return { ok: true, meta: { title, price, retailer: retailerFromUrl(url) } };
+  return {
+    ok: true,
+    meta: { title, price, retailer: retailerFromUrl(url), image },
+  };
 }

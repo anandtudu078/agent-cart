@@ -2,6 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   fetchLivePrice,
+  imageFromJsonLd,
+  imageFromMeta,
   parseAmount,
   priceFromJsonLd,
   priceFromMeta,
@@ -61,6 +63,31 @@ test("title extraction reads JSON-LD name, then og:title, then <title>", () => {
   assert.equal(titleFromMeta('<meta property="og:title" content="WH-1000XM5" />'), "WH-1000XM5");
   assert.equal(titleFromMeta("<title>  Sony WH‑1000XM5 · Amazon </title>"), "Sony WH‑1000XM5 · Amazon");
   assert.equal(titleFromMeta("<p>no title</p>"), null);
+});
+
+test("image extraction reads JSON-LD image, then og:image", () => {
+  const stringImage = {
+    "@type": "Product",
+    name: "Keyboard",
+    image: "https://cdn.example.com/kb.png",
+  };
+  assert.equal(imageFromJsonLd(stringImage), "https://cdn.example.com/kb.png");
+
+  // image may be an ImageObject or an array of them
+  const objectImage = {
+    "@type": "Product",
+    image: [{ url: "/relative.jpg" }, { contentUrl: "https://cdn.example.com/tv.jpg" }],
+  };
+  assert.equal(imageFromJsonLd(objectImage), "https://cdn.example.com/tv.jpg");
+  assert.equal(imageFromJsonLd({ "@type": "Product", image: "data:image/png;base64,x" }), null);
+  assert.equal(imageFromJsonLd({ "@type": "Article" }), null);
+
+  assert.equal(
+    imageFromMeta('<meta property="og:image" content="https://cdn.example.com/og.jpg" />'),
+    "https://cdn.example.com/og.jpg",
+  );
+  assert.equal(imageFromMeta('<meta name="twitter:image" content="/rel.jpg" />'), null);
+  assert.equal(imageFromMeta("<p>no image</p>"), null);
 });
 
 test("retailerFromUrl maps known hosts and falls back to the label", () => {

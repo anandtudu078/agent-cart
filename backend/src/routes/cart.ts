@@ -265,6 +265,7 @@ cartRouter.post("/cart", async (req, res) => {
     itemTitle: item.title,
     retailer: item.retailer,
     emoji: item.emoji,
+    image: item.image,
     price: item.price,
     currency: item.currency,
     couponCode: coupon?.code,

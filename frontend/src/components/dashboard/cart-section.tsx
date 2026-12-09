@@ -13,6 +13,7 @@ import {
   X,
 } from "lucide-react";
 import { useCart, type CartEntry } from "@/lib/use-cart";
+import { ItemThumb } from "./item-thumb";
 
 /** Reserved cart items with coupons + PayPal checkout, backed by /api/cart. */
 export function CartSection() {
@@ -202,7 +203,7 @@ export function CartSection() {
                 key={entry.id}
                 className="flex flex-wrap items-center gap-3 border-b border-amber-500/10 px-4 py-3 last:border-0"
               >
-                <span aria-hidden>{entry.emoji}</span>
+                <ItemThumb image={entry.image} emoji={entry.emoji} />
                 <div className="min-w-0 flex-1">
                   <p className="truncate text-sm text-zinc-200">
                     {entry.itemTitle}
@@ -245,7 +246,7 @@ export function CartSection() {
             key={entry.id}
             className="flex flex-wrap items-center gap-3 border-b border-panel-border/60 px-4 py-3 last:border-0"
           >
-            <span aria-hidden>{entry.emoji}</span>
+            <ItemThumb image={entry.image} emoji={entry.emoji} />
             <div className="min-w-0 flex-1">
               <p className="truncate text-sm text-zinc-200">
                 {entry.itemTitle}

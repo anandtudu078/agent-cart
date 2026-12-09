@@ -26,6 +26,8 @@ export function AddWatchItemForm({ onAdd }: Props) {
   const [price, setPrice] = useState("");
   const [target, setTarget] = useState("");
   const [url, setUrl] = useState("");
+  // product thumbnail read by the resolve step (empty = no image)
+  const [image, setImage] = useState("");
   // extra retailers beyond the primary one above; non-empty → the item is
   // sent as a comparison and priced off the cheapest offer
   const [extra, setExtra] = useState<ExtraRetailer[]>([]);
@@ -53,6 +55,7 @@ export function AddWatchItemForm({ onAdd }: Props) {
         title?: string;
         price?: number;
         retailer?: string;
+        image?: string | null;
       } | null;
       if (!res.ok) {
         setError(data?.error ?? "could not read that page");
@@ -61,6 +64,7 @@ export function AddWatchItemForm({ onAdd }: Props) {
       if (data?.title) setTitle(data.title);
       if (data?.retailer) setRetailer(data.retailer);
       if (typeof data?.price === "number") setPrice(String(data.price));
+      if (typeof data?.image === "string" && data.image) setImage(data.image);
       if (data?.title === undefined && typeof data?.price !== "number") {
         setError("page had no title or price — fill the rest in manually");
       }
@@ -87,6 +91,7 @@ export function AddWatchItemForm({ onAdd }: Props) {
       price: Number(price),
       targetPrice: Number(target),
       url: url.trim() || undefined,
+      image: image.trim() || undefined,
       offers:
         filled.length > 0
           ? [
@@ -113,6 +118,7 @@ export function AddWatchItemForm({ onAdd }: Props) {
     setPrice("");
     setTarget("");
     setUrl("");
+    setImage("");
     setExtra([]);
     setOpen(false);
   }
@@ -202,6 +208,14 @@ export function AddWatchItemForm({ onAdd }: Props) {
           {resolving ? "Reading…" : "Fetch"}
         </button>
         </span>
+        {image && (
+          // eslint-disable-next-line @next/next/no-img-element -- preview of an arbitrary scraped host
+          <img
+            src={image}
+            alt="Product preview"
+            className="mt-2 h-12 w-12 rounded-md border border-panel-border object-cover"
+          />
+        )}
       </label>
       <div className="w-full border-t border-panel-border pt-3">
         <div className="flex items-center justify-between">

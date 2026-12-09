@@ -16,6 +16,9 @@ export const cartEntrySchema = new Schema(
     itemTitle: { type: String, required: true, trim: true },
     retailer: { type: String, required: true, trim: true },
     emoji: { type: String, default: "🛍️" },
+    // product image denormalized alongside the title, so the cart renders the
+    // same thumbnail the watchlist does without a populate()
+    image: { type: String },
     price: { type: Number, required: true, min: 0 },
     currency: { type: String, default: "USD", uppercase: true },
     status: {

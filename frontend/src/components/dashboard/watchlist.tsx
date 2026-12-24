@@ -186,8 +186,18 @@ function LiveChip({ connected }: { connected: boolean }) {
 
 /** Watchlist table backed by GET /api/watch-items (replaces mock data). */
 export function Watchlist() {
-  const { items, loading, connected, add, remove, setItem, setMany, removeMany, refresh } =
-    useWatchItems();
+  const {
+    items,
+    loading,
+    connected,
+    add,
+    importCsv,
+    remove,
+    setItem,
+    setMany,
+    removeMany,
+    refresh,
+  } = useWatchItems();
   const cart = useCart();
   const [cartNotice, setCartNotice] = useState<string | null>(null);
   // id of the item whose price chart row is open (null = all collapsed)
@@ -264,6 +274,27 @@ export function Watchlist() {
     setQuery("");
     setStatusFilter("all");
     setSortBy("recent");
+  }
+
+  async function runImport(file: File) {
+    setBulkNotice(null);
+    const csv = await file.text().catch(() => null);
+    if (csv === null) {
+      setBulkNotice("could not read that file");
+      return;
+    }
+    const result = await importCsv(csv);
+    if ("error" in result) {
+      setBulkNotice(result.error);
+      return;
+    }
+    const first = result.skipped[0];
+    const skipped = first
+      ? ` · skipped ${result.skipped.length} (line ${first.row}: ${first.error})`
+      : "";
+    setBulkNotice(
+      `imported ${result.imported} item${result.imported === 1 ? "" : "s"}${skipped}`,
+    );
   }
 
   async function runBulk(action: "watching" | "paused" | "delete") {
@@ -355,6 +386,23 @@ export function Watchlist() {
         >
           export prices
         </a>
+        <label
+          title="Add items from a CSV file — header row needs title, retailer, price, and target_price"
+          className="cursor-pointer rounded-md border border-panel-border px-2 py-2 text-xs text-muted transition-colors hover:text-zinc-200"
+        >
+          import CSV
+          <input
+            type="file"
+            accept=".csv,text/csv"
+            className="hidden"
+            onChange={(event) => {
+              const file = event.target.files?.[0];
+              // clear the input so the same file can be picked again
+              event.target.value = "";
+              if (file) void runImport(file);
+            }}
+          />
+        </label>
         <LiveChip connected={connected} />
         {(query !== "" || statusFilter !== "all" || sortBy !== "recent") && (
           <button

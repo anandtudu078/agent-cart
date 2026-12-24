@@ -13,6 +13,7 @@ import {
 } from "../agent/forecast.js";
 import { bestOffer } from "../agent/cycle.js";
 import type { PriceSample } from "../agent/forecast.js";
+import { parseCsv } from "../csv.js";
 
 export const watchItemsRouter = Router();
 
@@ -460,6 +461,176 @@ watchItemsRouter.get("/watch-items/stream", async (req, res) => {
     if (changes) void changes.close().catch(() => {});
     openStreams -= 1;
   });
+});
+
+// header names accepted on import; the export's own columns round-trip
+const IMPORT_COLUMNS: Record<string, string> = {
+  title: "title",
+  retailer: "retailer",
+  price: "price",
+  target_price: "target_price",
+  target: "target_price",
+  url: "url",
+  status: "status",
+  auto_buy: "auto_buy",
+  autobuy: "auto_buy",
+};
+
+// shortcut: one import carries at most this many rows — add a streaming
+// upload when bulk lists outgrow a single JSON body
+const MAX_IMPORT_ROWS = 500;
+
+function boolCell(value: string): boolean | undefined {
+  const text = value.trim().toLowerCase();
+  if (["1", "true", "yes", "y"].includes(text)) return true;
+  if (["0", "false", "no", "n"].includes(text)) return false;
+  return undefined;
+}
+
+export interface ImportItem {
+  title: string;
+  retailer: string;
+  price: number;
+  targetPrice: number;
+  url?: string;
+  status: (typeof STATUSES)[number];
+  autoBuy: boolean;
+}
+
+export type ImportOutcome =
+  | { ok: false; error: string }
+  | { ok: true; items: ImportItem[]; skipped: { row: number; error: string }[] };
+
+/**
+ * Parse CSV text into watch items. Pure (no DB) so the row rules can be tested
+ * on their own.
+ *
+ * The header row needs at least `title` and `target_price` (or `target`);
+ * `retailer`, `price`, `url`, `status`, and `auto_buy` are read when present —
+ * the same column names `GET /api/export/watchlist` writes, so an export can
+ * be imported back. Invalid rows are skipped and listed by file line number,
+ * never guessed.
+ */
+export function parseImportCsv(csv: string): ImportOutcome {
+  const rows = parseCsv(csv);
+  if (rows.length === 0) return { ok: false, error: "csv text is empty" };
+
+  const columns = new Map<string, number>();
+  rows[0]!.forEach((heading, index) => {
+    const name = IMPORT_COLUMNS[heading.trim().toLowerCase()];
+    if (name && !columns.has(name)) columns.set(name, index);
+  });
+  if (!columns.has("title") || !columns.has("target_price")) {
+    return {
+      ok: false,
+      error: "csv needs a header row with at least title and target_price",
+    };
+  }
+
+  const dataRows = rows.slice(1);
+  if (dataRows.length === 0) {
+    return { ok: false, error: "csv has no data rows" };
+  }
+  if (dataRows.length > MAX_IMPORT_ROWS) {
+    return {
+      ok: false,
+      error: `csv must have at most ${MAX_IMPORT_ROWS} data rows`,
+    };
+  }
+
+  const items: ImportItem[] = [];
+  const skipped: { row: number; error: string }[] = [];
+
+  for (let i = 0; i < dataRows.length; i++) {
+    const line = i + 2; // 1-based file line; the header is line 1
+    const cells = dataRows[i]!;
+    const cell = (name: string) => {
+      const index = columns.get(name);
+      return index === undefined ? "" : (cells[index] ?? "").trim();
+    };
+
+    const targetRaw = cell("target_price");
+    if (targetRaw === "") {
+      skipped.push({ row: line, error: "target_price is required" });
+      continue;
+    }
+    const priceRaw = cell("price");
+    if (priceRaw === "") {
+      skipped.push({ row: line, error: "price is required" });
+      continue;
+    }
+    const retailer = cell("retailer");
+    if (!retailer) {
+      skipped.push({ row: line, error: "retailer is required" });
+      continue;
+    }
+
+    const parsed = parseWatchInput({
+      title: cell("title"),
+      retailer,
+      price: Number(priceRaw),
+      targetPrice: Number(targetRaw),
+      url: cell("url") || undefined,
+    });
+    if (!parsed.ok) {
+      skipped.push({ row: line, error: parsed.error });
+      continue;
+    }
+
+    const statusRaw = cell("status").toLowerCase();
+    if (statusRaw && !STATUSES.includes(statusRaw as (typeof STATUSES)[number])) {
+      skipped.push({
+        row: line,
+        error: `status must be one of ${STATUSES.join(", ")}`,
+      });
+      continue;
+    }
+
+    const autoBuyRaw = cell("auto_buy");
+    const autoBuy = autoBuyRaw === "" ? false : boolCell(autoBuyRaw);
+    if (autoBuy === undefined) {
+      skipped.push({ row: line, error: "auto_buy must be true or false" });
+      continue;
+    }
+
+    items.push({
+      title: parsed.value.title,
+      retailer,
+      price: parsed.value.price!,
+      targetPrice: parsed.value.targetPrice,
+      url: parsed.value.url,
+      status: (statusRaw || "watching") as (typeof STATUSES)[number],
+      autoBuy,
+    });
+  }
+
+  return { ok: true, items, skipped };
+}
+
+/**
+ * POST /api/watch-items/import — create watch items from CSV text.
+ * Body: `{ csv: string }`. See `parseImportCsv` for the column rules. Every
+ * created row is owned by the caller; the CSV cannot set the owner.
+ */
+watchItemsRouter.post("/watch-items/import", async (req, res) => {
+  const body = (req.body ?? {}) as { csv?: unknown };
+  if (typeof body.csv !== "string" || !body.csv.trim()) {
+    res.status(400).json({ error: "csv text is required" });
+    return;
+  }
+
+  const parsed = parseImportCsv(body.csv);
+  if (!parsed.ok) {
+    res.status(400).json({ error: parsed.error });
+    return;
+  }
+
+  const created = parsed.items.length
+    ? await WatchItem.create(
+        parsed.items.map((item) => ({ ...item, owner: req.userId! })),
+      )
+    : [];
+  res.status(201).json({ imported: created.length, skipped: parsed.skipped });
 });
 
 /**

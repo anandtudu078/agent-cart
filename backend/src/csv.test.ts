@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { csvCell, toCsv } from "./csv.js";
+import { csvCell, parseCsv, toCsv } from "./csv.js";
 
 test("csvCell: plain values pass through", () => {
   assert.equal(csvCell("Sony WH-1000XM5"), "Sony WH-1000XM5");
@@ -35,4 +35,41 @@ test("toCsv: header plus CRLF rows and a trailing newline", () => {
     toCsv(["item", "price"], [["A", 1], ["B", 2]]),
     "item,price\r\nA,1\r\nB,2\r\n",
   );
+});
+
+test("parseCsv: splits rows and keeps quoted commas and quotes", () => {
+  assert.deepEqual(parseCsv("a,b\r\n1,2\r\n"), [
+    ["a", "b"],
+    ["1", "2"],
+  ]);
+  assert.deepEqual(
+    parseCsv('title,price\n"Sony, WH",249.99\n"say ""hi""",10'),
+    [
+      ["title", "price"],
+      ["Sony, WH", "249.99"],
+      ['say "hi"', "10"],
+    ],
+  );
+});
+
+test("parseCsv: drops a BOM and blank lines, keeps empty cells", () => {
+  assert.deepEqual(parseCsv("\uFEFFa,b\n\n1,2\n,3\n"), [
+    ["a", "b"],
+    ["1", "2"],
+    ["", "3"],
+  ]);
+  assert.deepEqual(parseCsv(""), []);
+});
+
+test("parseCsv: an export round-trips through parseCsv", () => {
+  const rows = [
+    ["Sony WH-1000XM5", 328, "https://example.com/p?a=1,b=2"],
+    ['"Quoted" title', 0, "http://example.com/x?y=1"],
+  ];
+  const text = toCsv(["title", "price", "url"], rows);
+  assert.deepEqual(parseCsv(text), [
+    ["title", "price", "url"],
+    ["Sony WH-1000XM5", "328", "https://example.com/p?a=1,b=2"],
+    ['"Quoted" title', "0", "http://example.com/x?y=1"],
+  ]);
 });

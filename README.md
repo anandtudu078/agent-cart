@@ -34,6 +34,7 @@ Built today:
 | Auto-buy guardrails | ✅ per-user safety net checked before every auto-buy reserve — a USD/day budget cap and a confirm-before-buy toggle, set in Settings; a held buy lands in History as `Auto-buy held` **and in the cart's Waiting-for-approval queue**, where one click reserves it at the price the agent saw (or dismisses it); the hold expires after 24h so a stale frozen price can never be approved later |
 | Watchlist tools | ✅ one toolbar for search (title or retailer), status filter, sorting (newest, price, closest to target, 24h drop), and bulk pause / resume / delete on the selected rows |
 | CSV export | ✅ `GET /api/export/watchlist` and `GET /api/export/prices` download the watchlist or the retained price history; cells that look like spreadsheet formulas — including after leading whitespace — are defused |
+| CSV import | ✅ `POST /api/watch-items/import` adds watch items from CSV text using the same column names as the watchlist export (`title`, `retailer`, `price`, `target_price`, `url`, `status`, `auto_buy`), so an export can be imported back. Rows are validated with the standard create rules; invalid rows are skipped and reported by line number. Up to 500 rows per import; the **import CSV** button sits in the watchlist toolbar |
 | Price floor signal | ✅ every watch row carries a `range` from its full retained price history (low/high over every stored point, while the trend still uses the newest 60) → an `at low` / `+N% over low` chip beside the trend, so “is this actually cheap?” is answerable without opening the chart |
 | 7-day price forecast | ✅ every watch row carries a `forecast` (`buy | wait | hold | insufficient`) — a least-squares line over daily average prices from the last 14 days, projected 7 days ahead; the watchlist shows a `buy now` / `wait` / `steady` chip with the projected price and % change in its tooltip |
 | Email alerts + daily digest | ✅ Resend-backed: the agent emails a target hit or a restock immediately and sends one daily digest of everything it found in the last 24h (`RESEND_API_KEY` unset = off, exactly like the other legs); address set per user in Settings |
@@ -134,6 +135,7 @@ returns 401.
 - `DELETE /api/watch-items/:id` — stop watching
 - `GET /api/export/watchlist` — the user's watchlist as a CSV download (`text/csv`, fields: title, retailer, price, target, status, auto-buy, offers, fetch status, stock, url, timestamps)
 - `GET /api/export/prices` — the newest 10,000 retained price points as CSV (item, item id, observed at, price, source), newest first
+- `POST /api/watch-items/import` — add watch items from CSV text: body `{csv}`. The header row must contain `title` and `target_price` (`target` is accepted as an alias). Optional columns: `retailer`, `price`, `url`, `status` (`watching | drop | paused`), `auto_buy` (`true | false`); every other column is ignored, so a file from `GET /api/export/watchlist` imports directly. Each row uses the same validation as `POST /api/watch-items` (public `url` only, non-negative numbers). All items are owned by the caller. Answers `201 {imported, skipped: [{row, error}]}`, where `row` is the 1-based line in the file; `400` when the CSV is empty, the header lacks the required columns, or it has more than 500 data rows
 - `GET /api/agent/status` — scan-loop state: running flag, interval, last cycle summary
 - `POST /api/agent/scan` — run one scan cycle now (409 if one is already running)
 - `POST /api/agent/command` — run one plain-language command `{text}` (max 500 chars): `watch … under $X`, `pause|resume <item>`, `set target for <item> to $X`, `auto-buy <item>`. The body is parsed by the agent service against your own watchlist (for title matching), re-validated server-side, then executed — creating or patching the watch item and recording a `history` entry + activity line. Answers `{action, reply, item?}`; 422 carries the agent's `reply` when it didn't understand, 503 when the agent service is unreachable
@@ -191,6 +193,11 @@ Agent service (Python, port 8000, no auth — keep it on localhost):
   no-store`; values are quoted, and anything a spreadsheet could read as a
   formula (including after leading whitespace) is prefixed with an apostrophe,
   so a product title or URL cannot execute when the file is opened.
+- CSV imports are authenticated, capped at 500 rows per request (1 MB JSON
+  body limit) and validated row by row with the same rules as
+  `POST /api/watch-items`, including the public-URL check. Imported rows are
+  always owned by the signed-in user; fields in the file cannot set the owner
+  or any stored status flags.
 - Dependency audit: `npm audit` reports **0 vulnerabilities** in both the
   backend and frontend. The backend now runs `body-parser` 2.4.0 and
   `mongoose` 9.13.2 for the recent DoS / filter / prototype / sanitizeProjection

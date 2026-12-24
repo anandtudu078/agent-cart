@@ -15,6 +15,7 @@ import { useCart } from "@/lib/use-cart";
 import {
   useWatchItems,
   type FetchStatus,
+  type Forecast,
   type PriceRange,
   type Trend,
 } from "@/lib/use-watch-items";
@@ -99,6 +100,37 @@ function TrendChip({ trend }: { trend: Trend }) {
   return (
     <span
       title={hint(trend.changePct)}
+      className={`rounded-full border px-2 py-0.5 text-[11px] ${className}`}
+    >
+      {label}
+    </span>
+  );
+}
+
+/** 7-day projection from the item's daily price history. */
+function ForecastChip({ forecast }: { forecast: Forecast | null }) {
+  if (!forecast || forecast.advice === "insufficient") return null;
+  const view = {
+    buy: {
+      label: "buy now",
+      className: "border-amber-500/40 text-amber-400",
+      hint: `Projected ${formatPrice(forecast.projectedPrice)} in 7 days (+${forecast.changePct.toFixed(1)}%) — waiting may cost more`,
+    },
+    wait: {
+      label: "wait",
+      className: "border-emerald-500/40 text-emerald-400",
+      hint: `Projected ${formatPrice(forecast.projectedPrice)} in 7 days (${forecast.changePct.toFixed(1)}%) — waiting may save money`,
+    },
+    hold: {
+      label: "steady",
+      className: "border-panel-border text-muted",
+      hint: `Projected ${formatPrice(forecast.projectedPrice)} in 7 days (${forecast.changePct.toFixed(1)}%) — no strong reason to wait`,
+    },
+  } as const;
+  const { label, className, hint } = view[forecast.advice];
+  return (
+    <span
+      title={hint}
       className={`rounded-full border px-2 py-0.5 text-[11px] ${className}`}
     >
       {label}
@@ -474,6 +506,7 @@ export function Watchlist() {
                 <FetchChip status={item.fetchStatus} error={item.lastFetchError} />
                 <StockChip inStock={item.inStock} />
                 <TrendChip trend={item.trend} />
+                <ForecastChip forecast={item.forecast} />
                 <RangeChip range={item.range} />
                 </span>
               </td>

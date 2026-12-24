@@ -26,6 +26,17 @@ export interface Trend {
   changePct: number;
 }
 
+/** 7-day price forecast from daily average history. */
+export type ForecastAdvice = "buy" | "wait" | "hold" | "insufficient";
+
+export interface Forecast {
+  advice: ForecastAdvice;
+  /** Expected price 7 days after the newest point. */
+  projectedPrice: number;
+  /** Projected change vs the current price, in %. */
+  changePct: number;
+}
+
 /** One retailer's offer for a watched product. */
 export interface OfferInfo {
   retailer: string;
@@ -54,6 +65,7 @@ export interface WatchedItem {
   inStock: boolean;
   trend: Trend;
   range: PriceRange | null;
+  forecast: Forecast | null;
   updated: string;
 }
 
@@ -79,6 +91,7 @@ interface RawItem {
   inStock?: boolean;
   trend?: Trend;
   range?: PriceRange | null;
+  forecast?: Forecast | null;
   lastCheckedAt?: string;
   createdAt?: string;
 }
@@ -135,6 +148,7 @@ function toWatchedItem(item: RawItem): WatchedItem {
     inStock: item.inStock ?? true,
     trend: item.trend ?? { verdict: "insufficient", changePct: 0 },
     range: item.range ?? null,
+    forecast: item.forecast ?? null,
     updated: timeAgo(item.lastCheckedAt ?? item.createdAt),
   };
 }

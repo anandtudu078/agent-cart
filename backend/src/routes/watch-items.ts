@@ -6,7 +6,13 @@ import { resolveProduct } from "../agent/fetch-price.js";
 import { isPublicHttpUrl } from "../agent/url-guard.js";
 import { trendFor, INSUFFICIENT, type Trend } from "../agent/trend.js";
 import { priceRangeFrom, type PriceRange } from "../agent/range.js";
+import {
+  forecastFor,
+  NO_FORECAST,
+  type Forecast,
+} from "../agent/forecast.js";
 import { bestOffer } from "../agent/cycle.js";
+import type { PriceSample } from "../agent/forecast.js";
 
 export const watchItemsRouter = Router();
 
@@ -145,17 +151,22 @@ export function parseWatchInput(
 // and keeps the aggregation bounded no matter how long an item has run
 const TREND_POINTS = 60;
 
+// forecast fits a line over daily averages from the last two weeks
+const FORECAST_WINDOW_DAYS = 14;
+
 interface HistorySignals {
   trend: Trend;
   range: PriceRange | null;
+  forecast: Forecast;
 }
 
 /**
- * One aggregation over price_points → trend + observed range per item, so
- * the watchlist gets buy-now-or-wait and "is this cheap?" badges without an
- * N+1 query per row. The trend looks at the newest TREND_POINTS scans; the
- * range covers every retained point, so a low from last month still counts.
- * `$topN` needs MongoDB 5.2+ (local mongo:7 / Atlas are both fine).
+ * Two aggregations over price_points → trend + observed range + 7-day
+ * forecast per item, so the watchlist gets its badges without an N+1 query
+ * per row. The trend looks at the newest TREND_POINTS scans; the range covers
+ * every retained point, so a low from last month still counts; the forecast
+ * uses daily average prices from the last FORECAST_WINDOW_DAYS days.
+ * `$topN` and `$dateTrunc` need MongoDB 5.2+ (local mongo:7 / Atlas are fine).
  */
 async function historyByItem(
   ids: readonly unknown[],
@@ -163,28 +174,58 @@ async function historyByItem(
   const map = new Map<string, HistorySignals>();
   if (ids.length === 0) return map;
 
-  const rows = await PricePoint.aggregate<{
-    _id: unknown;
-    prices: number[];
-    low: number;
-    high: number;
-    count: number;
-  }>([
-    // unusable points must not drag the all-time low to 0
-    { $match: { item: { $in: ids }, price: { $gt: 0 } } },
-    {
-      $group: {
-        _id: "$item",
-        // newest first from $topN; trendFor wants oldest first
-        prices: {
-          $topN: { n: TREND_POINTS, output: "$price", sortBy: { at: -1 } },
+  const since = new Date(Date.now() - FORECAST_WINDOW_DAYS * 86_400_000);
+  const [rows, dailyRows] = await Promise.all([
+    PricePoint.aggregate<{
+      _id: unknown;
+      prices: number[];
+      low: number;
+      high: number;
+      count: number;
+    }>([
+      // unusable points must not drag the all-time low to 0
+      { $match: { item: { $in: ids }, price: { $gt: 0 } } },
+      {
+        $group: {
+          _id: "$item",
+          // newest first from $topN; trendFor wants oldest first
+          prices: {
+            $topN: { n: TREND_POINTS, output: "$price", sortBy: { at: -1 } },
+          },
+          // all retained points, not just the trend window
+          low: { $min: "$price" },
+          high: { $max: "$price" },
+          count: { $sum: 1 },
         },
-        // all retained points, not just the trend window
-        low: { $min: "$price" },
-        high: { $max: "$price" },
-        count: { $sum: 1 },
       },
-    },
+    ]),
+    // one average per item per day keeps the forecast series small no matter
+    // how often the item is polled
+    PricePoint.aggregate<{ _id: unknown; days: PriceSample[] }>([
+      {
+        $match: {
+          item: { $in: ids },
+          price: { $gt: 0 },
+          at: { $gte: since },
+        },
+      },
+      {
+        $group: {
+          _id: {
+            item: "$item",
+            day: { $dateTrunc: { date: "$at", unit: "day" } },
+          },
+          price: { $avg: "$price" },
+        },
+      },
+      { $sort: { "_id.day": 1 } },
+      {
+        $group: {
+          _id: "$_id.item",
+          days: { $push: { at: "$_id.day", price: "$price" } },
+        },
+      },
+    ]),
   ]);
   for (const row of rows) {
     const prices = row.prices.reverse(); // oldest first, for both helpers
@@ -195,7 +236,12 @@ async function historyByItem(
         { low: row.low, high: row.high, points: row.count },
         current,
       ),
+      forecast: NO_FORECAST,
     });
+  }
+  for (const row of dailyRows) {
+    const signal = map.get(String(row._id));
+    if (signal) signal.forecast = forecastFor(row.days);
   }
   return map;
 }
@@ -259,6 +305,7 @@ async function loadWatchlist(userId: string) {
       offers: item.offers ?? [],
       trend: signal?.trend ?? INSUFFICIENT,
       range: signal?.range ?? null,
+      forecast: signal?.forecast ?? NO_FORECAST,
     };
   });
 }

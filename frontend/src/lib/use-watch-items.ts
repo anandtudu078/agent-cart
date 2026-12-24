@@ -107,6 +107,12 @@ function timeAgo(iso?: string): string {
   return `${Math.floor(hr / 24)}d ago`;
 }
 
+/** Result of POST /api/watch-items/import: counts plus rows skipped. */
+export interface ImportResult {
+  imported: number;
+  skipped: { row: number; error: string }[];
+}
+
 /** Fields the create form sends to POST /api/watch-items. */
 export interface NewWatchItem {
   title: string;
@@ -197,6 +203,32 @@ export function useWatchItems() {
     };
     return () => source.close();
   }, []);
+
+  /** Import watch items from CSV text; returns counts or an error message. */
+  const importCsv = useCallback(
+    async (csv: string): Promise<{ error: string } | ImportResult> => {
+      try {
+        const res = await fetch(`${API_BASE}/api/watch-items/import`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          credentials: "include",
+          body: JSON.stringify({ csv }),
+        });
+        if (!res.ok) {
+          const data = (await res.json().catch(() => null)) as {
+            error?: string;
+          } | null;
+          return { error: data?.error ?? "Could not import the CSV" };
+        }
+        const result = (await res.json()) as ImportResult;
+        refresh();
+        return result;
+      } catch {
+        return { error: "Could not reach the API (http://localhost:4000)" };
+      }
+    },
+    [refresh],
+  );
 
   /** POST a new watch item; returns an error message or null on success. */
   const add = useCallback(
@@ -371,6 +403,7 @@ export function useWatchItems() {
     connected,
     refresh,
     add,
+    importCsv,
     remove,
     setItem,
     setMany,
